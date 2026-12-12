@@ -53,6 +53,4 @@ The Olist data is released under CC BY-NC-SA 4.0 (non-commercial use, which cove
 └── slides/                         final presentation (PDF)
 ```
 
-## Still to do by the group
 
-Every box marked **✍️ GROUP TO WRITE** in `report.Rmd` (and the comments in `dashboard.Rmd`) is an interpretation, conclusion or recommendation. The course rules say these must be written by the group, not by an AI tool.
