@@ -1,7 +1,7 @@
 # PC25 Milestone 3: Industry Analytics & Predictive Dashboard
 ## Retail and E-commerce: late deliveries, freight costs and retail price
 
-**Members:** Pariñas, Diana D.; De Castro, Marwen C.; Froa, Jaymar C.; Mones, Vladimir L. (leader); Onia, James L.
+**Members:** Pariñas (leader), Diana D.; De Castro, Marwen C.; Froa, Jaymar C.; Mones, Vladimir L.; Onia, James L.
 **School:** National Teachers College, School of Arts, Sciences and Technology
 
 ## Datasets
