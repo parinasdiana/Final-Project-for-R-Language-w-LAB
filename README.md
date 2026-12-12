@@ -28,14 +28,14 @@ The Olist data is released under CC BY-NC-SA 4.0 (non-commercial use, which cove
 
 ## How to run
 
-1. Open `pc25-m3-retail.Rproj` in RStudio (this sets the working directory).
+1. Create a folder and put all the file in RStudio (this sets the working directory).
 2. Install the packages once, in the Console:
    ```r
    install.packages(c("tidyverse", "janitor", "knitr", "rmarkdown", "car", "lmtest",
                       "effectsize", "emmeans", "caret", "pROC", "forecast",
                       "flexdashboard", "plotly", "DT", "here"))
    ```
-3. Open `report.Rmd` and click **Knit**. It runs `scripts/01_cleaning.R`, does Parts A to I, and saves `data/processed/dashboard_results.rds`.
+3. Open `report.Rmd` and click **Knit or control shift K**. It runs `scripts/01_cleaning.R`, does Parts A to I, and saves `data/processed/dashboard_results.rds`.
 4. Open `dashboard.Rmd` and click **Knit** (it needs the results file from step 3).
 
 ## Files
