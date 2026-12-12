@@ -854,7 +854,6 @@ Claude (Anthropic), an AI assistant, was used in this project to:
 - suggest candidate datasets for the retail and e-commerce sector;
 - write the R code in `scripts/01_cleaning.R`, `scripts/02_read_psa.R`, `report.Rmd` and `dashboard.Rmd`;
 - set up the project folder structure, README, data inventory and data dictionary;
-- draft the interpretation text, recommendations and limitations from the group's notes on the results.
 
 All data were downloaded by the group from the original sources (Kaggle and PSA OpenSTAT). Every member reviewed the code and the written interpretations, and can explain them.
 
