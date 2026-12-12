@@ -1,0 +1,12 @@
+step,dataset,rows_before,rows_after,reason
+Remove exact duplicate rows,orders,99441,99441,distinct() on all columns
+Keep delivered orders only,orders,99441,96478,Delivery time and lateness only exist for delivered orders
+Drop delivered orders with no delivery date,orders,96478,96470,"Outcome (delivery days, late) cannot be computed"
+Drop impossible durations,orders,96470,96470,Negative delivery or estimate times are recording errors
+Aggregate items to order level,order_items,112650,98666,One row per order so the join key is unique
+Aggregate payments to order level,payments,103886,99440,One row per order; main payment method kept
+Keep latest review per order,reviews,99224,98673,Some orders have more than one review
+"Join orders, items, payments, reviews, customers, D2",D1+D2,96470,96470,All left joins on unique keys; no row growth
+Drop orders with no items or no payment record,D1+D2,96470,96469,Core order value / payment variables missing
+"Split by purchase year: D1 = 2017, D4 = 2018",D1 / D4,96469,96203,"2016 orders dropped: platform launch months, too few orders"
+"Reshape PSA table wide -> long, drop non-numeric cells",D3,NA,111047,pivot_longer(); '..' and blanks become NA

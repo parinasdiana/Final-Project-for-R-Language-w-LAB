@@ -1,0 +1,7 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*_cache/
+*_files/
+data/raw/olist_geolocation_dataset.csv

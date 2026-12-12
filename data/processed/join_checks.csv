@@ -1,0 +1,7 @@
+join,rows_before,rows_after,unmatched
+orders + items (order_id),96470,96470,0
++ payments (order_id),96470,96470,1
++ reviews (order_id),96470,96470,646
++ customers (customer_id),96470,96470,0
++ D2 products (product_id),96470,96470,0
++ D2 sellers (seller_id),96470,96470,0

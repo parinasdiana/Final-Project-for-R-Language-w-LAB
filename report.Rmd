@@ -1,1 +1,875 @@
+---
+title: "Industry Analytics & Predictive Dashboard: Late Deliveries, Freight Costs and Retail Prices in E-commerce"
+author: "Pariñas, Diana D.; De Castro, Marwen C.; Froa, Jaymar C.; Mones, Vladimir L.; Onia, James L."
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+subtitle: "Sector: Retail and E-commerce | PC25 Milestone 3"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: hide
+    theme: flatly
+---
 
+<style>
+.todo { background:#fff8e1; border-left:5px solid #f0a500; padding:10px 14px;
+        margin:12px 0; border-radius:4px; }
+.todo:before { content:"✍️ GROUP TO WRITE — delete this box when done"; display:block;
+               font-weight:bold; font-size:0.85em; color:#a06b00; margin-bottom:4px; }
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 8, fig.height = 5, fig.path = "figures/")
+library(tidyverse)   # dplyr, ggplot2, tidyr, readr, lubridate
+library(janitor)     # clean_names()
+library(knitr)       # kable()
+library(car)         # leveneTest(), vif(), Anova()
+library(lmtest)      # bptest()
+library(effectsize)  # cohens_d(), eta_squared(), cramers_v()
+library(emmeans)     # adjusted means for ANCOVA
+library(caret)       # confusionMatrix()
+library(pROC)        # ROC curve and AUC
+library(forecast)    # ets(), auto.arima(), accuracy()
+library(here)        # relative paths from the project root
+set.seed(2027)
+alpha <- 0.05
+
+theme_set(theme_minimal(base_size = 12))
+src_olist <- "Source: Olist Brazilian E-Commerce Public Dataset (Kaggle)"
+src_psa   <- "Source: Philippine Statistics Authority, OpenSTAT (Retail Prices of Agricultural Commodities)"
+
+fmt  <- function(x, d = 2) formatC(x, format = "f", digits = d, big.mark = ",")
+fmtp <- function(p) ifelse(p < 0.001, "< 0.001", formatC(p, format = "f", digits = 3))
+decision <- function(p) ifelse(p < alpha, "Reject H0", "Fail to reject H0")
+tbl <- function(x, ...) kable(x, digits = 3, format.args = list(big.mark = ","), ...)
+```
+
+# Executive Summary
+
+**Problem.** Late deliveries hurt the ratings of online stores, and rising rice prices affect how much Filipino shoppers can spend. Sellers need to know what makes orders late and how retail prices are likely to move.
+
+**Data.** We used Olist marketplace orders from Brazil (about 96,000 orders from 2017 and 2018), together with the Olist product and seller tables, and PSA monthly retail prices of well-milled rice in Metro Manila (2012 to 2026).
+
+**Key findings.**
+
+- Customers rate on-time orders 4.28 stars on average but late orders only 2.32 stars.
+- The Northeast has the highest late rate, at about 11%, compared with about 5% in the other regions.
+- An order from a seller in a different state takes about 3 more days to arrive.
+- Our late-order model has an AUC of 0.71, so it can flag risky orders fairly well.
+- The rice price is forecast at about ₱48 to ₱55 per kg through 2027, with a wide uncertainty band.
+
+**Recommendations.** Make on-time delivery the top priority, give longer delivery promises or add a warehouse for the North and Northeast, prefer sellers in the customer's own state, add capacity for November and December, use the model to flag likely late orders early, and review rice prices every month.
+
+# Introduction
+
+## Problem statement
+
+Online marketplace sellers lose customer ratings and repeat purchases when orders arrive late, and some regions pay much higher freight than others. At the same time, retail prices of staples such as rice change from month to month, which makes pricing and stock decisions hard. This project explains what drives late deliveries and freight costs, predicts which orders will be late, and forecasts the retail price of rice, so that the operations and pricing manager of an online seller can make better decisions.
+
+## Research questions
+
+These are the questions the analysis below is built around. Reword them if you like, but keep each one tied to the part that answers it.
+
+| # | Research question | Answered in |
+|---|---|---|
+| RQ1 | Do customers give lower review scores when an order arrives late? | Parts B, C |
+| RQ2 | Does delivery time differ across the customer's region of Brazil? | Parts B, C |
+| RQ3 | Which order features (freight cost, product weight, seller in the same state, region, estimated time) explain how many days delivery takes? | Parts D, E |
+| RQ4 | Can we predict, at the time of purchase, which orders will arrive late? | Part F |
+| RQ5 | Does freight cost differ by region once product weight is taken into account? | Part G |
+| RQ6 | How will the retail price of well-milled rice in Metro Manila move over the next 12 months? | Part H |
+
+## Decision-maker
+
+We are advising the operations and pricing manager of an online marketplace seller. This person decides how many days of delivery to promise customers, which sellers or warehouses should ship to which regions, how much stock to buy, and what prices to set.
+
+# Data
+
+## Data inventory
+
+```{r data-inventory}
+inventory <- read_csv(here("data", "data_inventory.csv"), show_col_types = FALSE)
+tbl(inventory, caption = "Datasets used (D1 to D4)")
+```
+
+## Data dictionary
+
+```{r data-dictionary}
+dictionary <- read_csv(here("data", "data_dictionary.csv"), show_col_types = FALSE)
+DT::datatable(dictionary, rownames = FALSE,
+              options = list(pageLength = 15, scrollX = TRUE),
+              caption = "Data dictionary for the processed analysis tables")
+```
+
+## How the datasets were joined
+
+All Olist tables are first aggregated to **one row per order** (items, payments and reviews can have several rows per order), then joined with `left_join()` on `order_id`, `customer_id`, `product_id` and `seller_id`. After every join the row count is compared and `anti_join()` lists the rows that did not match (table in Part A). D1 (orders purchased in 2017) and D4 (orders purchased in 2018) come from the same cleaned table, split by year. D3 is a separate monthly series from the Philippine Statistics Authority used in Part H, and D5 (an older PSA table) is compared with D3 where the two overlap.
+
+# Part A. Data Cleaning
+
+The cleaning script below (`scripts/01_cleaning.R`) runs every step. Open the code to see each one.
+
+```{r part-a-cleaning, file = here::here("scripts", "01_cleaning.R")}
+```
+
+## Structure of each dataset
+
+```{r part-a-glimpse}
+glimpse(orders)
+glimpse(items)
+glimpse(products)
+glimpse(sellers)
+glimpse(d1)
+glimpse(psa_prices)
+```
+
+```{r part-a-raw-sizes}
+tbl(raw_sizes, caption = "Size of each raw table as downloaded")
+```
+
+## Missing values
+
+```{r part-a-na}
+tbl(na_report, caption = "Variables with missing values in the raw tables (colSums(is.na()))")
+```
+
+| Variable | Strategy | Reason |
+|---|---|---|
+| `order_delivered_customer_date` | Remove row | Only 8 orders are missing it, and delivery time and lateness cannot be computed without it, so dropping them is safe. |
+| `product_weight_g`, `volume_cm3`, `product_photos_qty` | Median imputation (flag kept in `weight_imputed`) | Weight and size are missing for only 2 products and photo count for 610; using the median keeps these orders in the analysis instead of dropping them. |
+| `product_category_name` | Keep as category "unknown" | 610 products have no category, and labelling them "unknown" keeps about 2% of the data that would otherwise be lost. |
+| `review_score` | Keep as NA, drop only in review analyses | 328 of the 2017 orders have no review, and filling in a guessed score would invent customer opinions. |
+| `payment_type` (`not_defined`) | Remove row | Only 1 order has this value, so removing it has no real effect. |
+
+## Duplicates, joins and the cleaning log
+
+```{r part-a-joins}
+tbl(join_checks, caption = "Row counts before and after each join, and rows with no match (anti_join)")
+```
+
+```{r part-a-log}
+tbl(cleaning_log, caption = "Cleaning log")
+```
+
+## Outliers (IQR rule)
+
+```{r part-a-outliers}
+tbl(outlier_report, caption = "Outliers flagged with Q1 - 1.5 IQR / Q3 + 1.5 IQR")
+```
+
+Between 2.5% (estimated days) and 14.1% (product weight) of the values of each variable are flagged as outliers. We keep all of them, because they are real large, heavy or slow orders and not data-entry mistakes. To stop them from dominating the models, we use log scales for freight cost, product weight and order value.
+
+# Part B. Exploratory Data Analysis
+
+```{r part-b-desc}
+num_vars <- c("items_value", "freight_value", "installments", "n_items",
+              "product_weight_g", "estimated_days", "delivery_days", "review_score")
+describe <- function(data) {
+  data |>
+    select(all_of(num_vars)) |>
+    pivot_longer(everything(), names_to = "variable") |>
+    group_by(variable) |>
+    summarise(n = sum(!is.na(value)), mean = mean(value, na.rm = TRUE),
+              median = median(value, na.rm = TRUE), sd = sd(value, na.rm = TRUE),
+              min = min(value, na.rm = TRUE), max = max(value, na.rm = TRUE),
+              .groups = "drop")
+}
+tbl(describe(d1), caption = "Descriptive statistics, D1 (2017 orders), overall")
+```
+
+```{r part-b-desc-group}
+d1 |>
+  group_by(late_f) |>
+  summarise(orders = n(),
+            mean_delivery_days = mean(delivery_days),
+            median_delivery_days = median(delivery_days),
+            mean_freight = mean(freight_value),
+            mean_items_value = mean(items_value),
+            mean_review = mean(review_score, na.rm = TRUE),
+            sd_review = sd(review_score, na.rm = TRUE), .groups = "drop") |>
+  tbl(caption = "Key variables by delivery outcome (on time vs late)")
+```
+
+```{r part-b-hist, fig.cap = "Distribution of delivery time"}
+ggplot(d1, aes(delivery_days)) +
+  geom_histogram(binwidth = 2, fill = "#2c7fb8", colour = "white") +
+  coord_cartesian(xlim = c(0, 60)) +
+  labs(title = "How long do orders take to arrive?",
+       x = "Delivery time (days from purchase to delivery)",
+       y = "Number of orders", caption = src_olist)
+```
+
+```{r part-b-box, fig.cap = "Delivery time by customer region"}
+ggplot(d1, aes(reorder(customer_region, delivery_days, median), delivery_days)) +
+  geom_boxplot(fill = "#a6bddb", outlier.alpha = 0.15) +
+  coord_cartesian(ylim = c(0, 60)) +
+  labs(title = "Delivery time by customer region",
+       x = "Customer region (Brazil)", y = "Delivery time (days)",
+       caption = src_olist)
+```
+
+```{r part-b-scatter, fig.cap = "Freight cost vs product weight"}
+d1 |> slice_sample(n = min(5000, nrow(d1))) |>
+  ggplot(aes(product_weight_g / 1000, freight_value)) +
+  geom_point(alpha = 0.2, colour = "#2c7fb8") +
+  geom_smooth(method = "lm", colour = "#d95f02") +
+  scale_x_log10() + scale_y_log10() +
+  labs(title = "Heavier products cost more to ship",
+       x = "Product weight (kg, log scale)", y = "Freight cost (BRL, log scale)",
+       caption = paste(src_olist, "| random sample of 5,000 orders"))
+```
+
+```{r part-b-bar, fig.cap = "Share of late orders by customer region"}
+d1 |>
+  group_by(customer_region) |>
+  summarise(late_rate = mean(late), n = n(), .groups = "drop") |>
+  ggplot(aes(reorder(customer_region, late_rate), late_rate)) +
+  geom_col(fill = "#d95f02") +
+  geom_text(aes(label = scales::percent(late_rate, 0.1)), hjust = -0.1) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::percent, expand = expansion(c(0, .15))) +
+  labs(title = "Share of orders delivered after the promised date",
+       x = "Customer region", y = "Late orders (% of orders)", caption = src_olist)
+```
+
+```{r part-b-line, fig.cap = "Monthly orders and late-delivery rate, 2017-2018"}
+monthly_olist <- bind_rows(d1, d4) |>
+  mutate(month = floor_date(purchase_date, "month")) |>
+  group_by(month) |>
+  summarise(orders = n(), late_rate = mean(late), .groups = "drop")
+ggplot(monthly_olist, aes(month, orders)) +
+  geom_line(colour = "#2c7fb8", linewidth = 1) + geom_point(colour = "#2c7fb8") +
+  labs(title = "Delivered orders per month",
+       x = "Month of purchase", y = "Delivered orders", caption = src_olist)
+```
+
+```{r part-b-heatmap, fig.cap = "Correlation between numeric variables"}
+cor_mat <- d1 |>
+  select(all_of(num_vars)) |>
+  cor(use = "pairwise.complete.obs")
+as.data.frame(as.table(cor_mat)) |>
+  ggplot(aes(Var1, Var2, fill = Freq)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = round(Freq, 2)), size = 3) +
+  scale_fill_gradient2(low = "#b2182b", mid = "white", high = "#2166ac",
+                       limits = c(-1, 1), name = "r") +
+  theme(axis.text.x = element_text(angle = 40, hjust = 1)) +
+  labs(title = "Correlation heatmap (Pearson r)", x = NULL, y = NULL,
+       caption = src_olist)
+```
+
+```{r part-b-psa-line, fig.cap = "Retail price of well-milled rice, NCR: D3 (2018-based) and D5 (older series)"}
+# NCR retail price of well-milled rice (PHP per kg), from every PSA file in data/raw
+rice_all <- psa_prices |>
+  filter(str_detect(series, regex("NATIONAL CAPITAL|^NCR", ignore_case = TRUE)),
+         str_detect(series, regex("RICE, WELL[- ]MILLED", ignore_case = TRUE)))
+# D3 = the series from the file that reaches the latest month (2018-based table)
+# D5 = the series from the older table (2012-2021), used as a comparison
+file_ends <- rice_all |> group_by(file) |> summarise(last = max(date), .groups = "drop")
+d3_file <- file_ends$file[which.max(file_ends$last)]
+rice_ncr <- rice_all |> filter(file == d3_file) |> arrange(date)
+rice_old <- rice_all |> filter(file != d3_file) |> arrange(date)
+stopifnot(nrow(rice_ncr) >= 48, !any(duplicated(rice_ncr$date)))
+bind_rows(rice_ncr |> mutate(dataset = "D3: 2018-based table"),
+          rice_old |> mutate(dataset = "D5: older table (2012-2021)")) |>
+  ggplot(aes(date, value, colour = dataset)) +
+  geom_line(linewidth = 1) +
+  scale_colour_manual(values = c("#1b9e77", "#7570b3")) +
+  labs(title = "Retail price of well-milled rice in Metro Manila",
+       x = "Month", y = "Price (PHP per kg)", colour = NULL,
+       caption = src_psa) +
+  theme(legend.position = "bottom")
+```
+
+```{r part-b-base, fig.cap = "Base R histogram of review scores"}
+hist(d1$review_score, breaks = seq(0.5, 5.5, 1), col = "#a6bddb",
+     main = "Review scores given by customers (base R)",
+     xlab = "Review score (1 = worst, 5 = best)", ylab = "Number of orders",
+     sub = src_olist)
+```
+
+**Key numbers for your insights**
+
+- Orders analysed (D1, 2017): `r fmt(nrow(d1), 0)`; validation orders (D4, 2018): `r fmt(nrow(d4), 0)`
+- Late orders: `r fmt(100 * mean(d1$late), 1)`% of D1
+- Mean review score: on time `r fmt(mean(d1$review_score[d1$late == 0], na.rm = TRUE))`, late `r fmt(mean(d1$review_score[d1$late == 1], na.rm = TRUE))`
+- Median delivery time: `r fmt(median(d1$delivery_days), 1)` days; median promised time: `r fmt(median(d1$estimated_days), 1)` days
+- Correlation of freight cost and product weight: r = `r fmt(cor(d1$freight_value, d1$product_weight_g))`
+
+1. Late deliveries are not common, but they matter: 5.6% of the 2017 orders arrived after the promised date, and those orders got an average review of 2.32 stars compared with 4.28 for on-time orders.
+2. Region makes a big difference. The Northeast has the highest late rate at about 11%, while the other regions are at about 5%.
+3. A typical order takes 11 days (the median) to reach the customer.
+4. Heavier products cost more to ship: freight cost and product weight have a correlation of r = 0.54.
+5. The business grew quickly, from about 800 to about 7,000 delivered orders a month during 2017.
+
+# Part C. Hypothesis Testing
+
+## Test 1: Do late orders get lower review scores? (two groups)
+
+```{r part-c1}
+rev_df <- d1 |> filter(!is.na(review_score))
+grp_samp <- rev_df |> group_by(late_f) |> slice_sample(n = 5000) |> ungroup()
+sw1 <- grp_samp |> group_by(late_f) |>
+  summarise(W = shapiro.test(review_score)$statistic,
+            p_value = shapiro.test(review_score)$p.value, .groups = "drop")
+t1 <- t.test(review_score ~ late_f, data = rev_df)          # Welch by default
+w1 <- wilcox.test(review_score ~ late_f, data = rev_df)
+d1_eff <- cohens_d(review_score ~ late_f, data = rev_df, pooled_sd = FALSE)
+tbl(sw1, caption = "Shapiro-Wilk normality check per group (random 5,000 per group; shapiro.test() accepts at most 5,000)")
+tibble(test = c("Welch t-test", "Wilcoxon rank-sum"),
+       statistic = c(unname(t1$statistic), unname(w1$statistic)),
+       df = c(unname(t1$parameter), NA),
+       p_value = c(fmtp(t1$p.value), fmtp(w1$p.value)),
+       mean_on_time = unname(t1$estimate[1]),
+       mean_late = unname(t1$estimate[2]),
+       cohens_d = d1_eff$Cohens_d) |>
+  tbl(caption = "Test 1 results")
+```
+
+```{r part-c1-qq, fig.cap = "Q-Q plots of review score by group", fig.height = 4}
+ggplot(grp_samp, aes(sample = review_score)) +
+  stat_qq(alpha = 0.3) + stat_qq_line(colour = "red") +
+  facet_wrap(~ late_f) +
+  labs(title = "Normal Q-Q plot of review scores", x = "Theoretical quantiles",
+       y = "Review score", caption = src_olist)
+```
+
+1. **Hypotheses.** H₀: the mean review score is the same for on-time and late orders (μ_on-time = μ_late). H₁: the means differ (μ_on-time ≠ μ_late).
+2. **Test.** Welch two-sample t-test (two independent groups, unequal variances), with the Wilcoxon rank-sum test as the non-parametric check.
+3. **Assumptions.** Shapiro-Wilk p-values: `r paste(sw1$late_f, fmtp(sw1$p_value), collapse = "; ")`. The p-values are below 0.05, so review scores are not normally distributed. This is why we also ran the Wilcoxon test, and it agrees with the t-test.
+4. **Result.** t = `r fmt(t1$statistic)`, df = `r fmt(t1$parameter, 1)`, p `r fmtp(t1$p.value)`; Wilcoxon p `r fmtp(w1$p.value)`; Cohen's d = `r fmt(d1_eff$Cohens_d)`.
+5. **Decision at α = 0.05:** `r decision(t1$p.value)`. Late orders receive about 2 stars less than on-time orders, and Cohen's d of about 1.42 is a very large effect (anything above 0.8 counts as large).
+
+## Test 2: Does delivery time differ across regions? (three or more groups)
+
+```{r part-c2}
+a2 <- aov(delivery_days ~ customer_region, data = d1)
+lev2 <- leveneTest(delivery_days ~ customer_region, data = d1)
+res_samp <- sample(residuals(a2), min(5000, length(residuals(a2))))
+sw2 <- shapiro.test(res_samp)
+k2 <- kruskal.test(delivery_days ~ customer_region, data = d1)
+eta2 <- eta_squared(a2)
+s2 <- summary(a2)[[1]]
+tibble(check_or_test = c("Shapiro-Wilk on residuals (5,000 sample)",
+                         "Levene (equal variance)", "One-way ANOVA",
+                         "Kruskal-Wallis"),
+       statistic = c(sw2$statistic, lev2$`F value`[1], s2$`F value`[1],
+                     k2$statistic),
+       df = c(NA, paste(lev2$Df, collapse = ", "),
+              paste(s2$Df, collapse = ", "), k2$parameter),
+       p_value = c(fmtp(sw2$p.value), fmtp(lev2$`Pr(>F)`[1]),
+                   fmtp(s2$`Pr(>F)`[1]), fmtp(k2$p.value))) |>
+  tbl(caption = "Test 2: assumption checks and results")
+TukeyHSD(a2)$customer_region |> as.data.frame() |>
+  rownames_to_column("comparison") |>
+  tbl(caption = "Tukey HSD pairwise comparisons (difference in mean delivery days)")
+```
+
+1. **Hypotheses.** H₀: mean delivery time is equal in all five regions (μ₁ = μ₂ = … = μ₅). H₁: at least one region's mean differs.
+2. **Test.** One-way ANOVA with Tukey HSD; Kruskal-Wallis as the non-parametric check.
+3. **Assumptions.** Residual normality p `r fmtp(sw2$p.value)`; Levene p `r fmtp(lev2$"Pr(>F)"[1])`. Both p-values are below 0.05, so the normality and equal-variance assumptions are not met. We therefore also rely on the Kruskal-Wallis test, which agrees with the ANOVA.
+4. **Result.** F(`r s2$Df[1]`, `r s2$Df[2]`) = `r fmt(s2$"F value"[1])`, p `r fmtp(s2$"Pr(>F)"[1])`; Kruskal-Wallis χ² = `r fmt(k2$statistic)`, p `r fmtp(k2$p.value)`; η² = `r fmt(eta2$Eta2[1], 3)`.
+5. **Decision at α = 0.05:** `r decision(s2$"Pr(>F)"[1])`. Delivery time differs by region: the North is the slowest, at about 10 days slower than the Southeast, followed by the Northeast at about 9 days slower. η² of about 0.11 means region explains about 11% of the differences in delivery time, a medium effect.
+
+## Test 3: Is late delivery related to a low review (1-2 stars)? (two categorical variables)
+
+```{r part-c3}
+ct <- table(Late = rev_df$late_f,
+            Review = if_else(rev_df$low_review == 1, "Low (1-2)", "Not low (3-5)"))
+chi3 <- chisq.test(ct)
+cv3 <- cramers_v(ct)
+tbl(as.data.frame.matrix(ct), caption = "Observed counts")
+tbl(as.data.frame.matrix(round(chi3$expected, 1)),
+    caption = "Expected counts (all must be at least 5)")
+```
+
+1. **Hypotheses.** H₀: late delivery and a low review are independent. H₁: they are associated.
+2. **Test.** Pearson chi-square test of independence (two categorical variables).
+3. **Assumptions.** Smallest expected count = `r fmt(min(chi3$expected), 1)` (rule: ≥ 5).
+4. **Result.** χ²(`r chi3$parameter`) = `r fmt(chi3$statistic)`, p `r fmtp(chi3$p.value)`; Cramér's V = `r fmt(cv3$Cramers_v, 3)`. Low-review rate: on time `r fmt(100 * prop.table(ct, 1)[1, 1], 1)`%, late `r fmt(100 * prop.table(ct, 1)[2, 1], 1)`%.
+5. **Decision at α = 0.05:** `r decision(chi3$p.value)`. Late delivery and low reviews are clearly linked: 61.5% of late orders got 1 or 2 stars, compared with 9.2% of on-time orders, and Cramér's V of about 0.37 is a moderate-to-strong association.
+
+## Extra: are freight cost and product weight related?
+
+```{r part-c4}
+c4 <- cor.test(d1$freight_value, d1$product_weight_g, method = "spearman", exact = FALSE)
+```
+
+Spearman ρ = `r fmt(c4$estimate, 3)`, p `r fmtp(c4$p.value)` (Spearman because both variables are strongly right-skewed; see the scatter plot in Part B). Decision: `r decision(c4$p.value)`.
+
+Because we have tens of thousands of orders, even tiny differences come out as statistically significant. We therefore look at the effect sizes to judge whether a difference matters: the effect of lateness on reviews is very large (d ≈ 1.42), the link between lateness and low reviews is moderate to strong (V ≈ 0.37), and the effect of region on delivery time is medium (η² ≈ 0.11).
+
+# Part D. Linear Regression
+
+**Outcome (Y):** `delivery_days`, the number of days from purchase to delivery (RQ3).
+
+```{r part-d-split}
+reg_df <- d1 |>
+  mutate(log_freight = log1p(freight_value), log_weight = log1p(product_weight_g),
+         log_items_value = log1p(items_value),
+         customer_region = relevel(customer_region, ref = "Southeast"))
+idx   <- sample(seq_len(nrow(reg_df)), size = round(0.7 * nrow(reg_df)))
+train <- reg_df[idx, ]
+test  <- reg_df[-idx, ]
+tibble(set = c("Training (70%)", "Test (30%)"), rows = c(nrow(train), nrow(test))) |>
+  tbl(caption = "70/30 split (set.seed(2027))")
+```
+
+## Simple regression
+
+```{r part-d-simple}
+cands <- c("estimated_days", "log_freight", "log_weight", "log_items_value",
+           "n_items", "installments")
+cors <- map_dbl(cands, \(v) cor(train[[v]], train$delivery_days))
+best_x <- cands[which.max(abs(cors))]
+tibble(predictor = cands, r_with_delivery_days = cors) |>
+  arrange(desc(abs(r_with_delivery_days))) |>
+  tbl(caption = "Correlation of each candidate predictor with delivery days (training set)")
+m_simple <- lm(reformulate(best_x, "delivery_days"), data = train)
+s_simple <- summary(m_simple)
+```
+
+Strongest single predictor: **`r best_x`**. Slope = `r fmt(coef(m_simple)[2], 3)`, R² = `r fmt(s_simple$r.squared, 3)`, p `r fmtp(coef(s_simple)[2, 4])`.
+
+Each extra day of promised delivery time goes with about 0.45 more actual days of delivery.
+
+## Multiple regression
+
+```{r part-d-multiple}
+m1 <- lm(delivery_days ~ log_freight + log_weight + same_state + customer_region,
+         data = train)
+m2 <- lm(delivery_days ~ log_freight + log_weight + same_state + customer_region +
+           estimated_days + n_items + peak_season, data = train)
+model_comp <- tibble(
+  model = c("M1: freight + weight + same state + region",
+            "M2: M1 + estimated days + items + peak season"),
+  predictors = c(length(coef(m1)) - 1, length(coef(m2)) - 1),
+  adj_r2 = c(summary(m1)$adj.r.squared, summary(m2)$adj.r.squared),
+  AIC = c(AIC(m1), AIC(m2)))
+tbl(model_comp, caption = "Candidate models compared (training set)")
+best_lm <- if (AIC(m2) < AIC(m1)) m2 else m1
+broom_lm <- summary(best_lm)$coefficients |> as.data.frame() |>
+  rownames_to_column("term")
+tbl(broom_lm, caption = "Coefficients of the chosen model")
+```
+
+```{r part-d-eval}
+eval_reg <- function(model, data) {
+  pred <- predict(model, newdata = data)
+  tibble(RMSE = sqrt(mean((data$delivery_days - pred)^2)),
+         MAE = mean(abs(data$delivery_days - pred)))
+}
+d4_reg <- d4 |>
+  mutate(log_freight = log1p(freight_value), log_weight = log1p(product_weight_g),
+         log_items_value = log1p(items_value),
+         customer_region = relevel(customer_region, ref = "Southeast"))
+reg_eval <- bind_rows(
+  eval_reg(best_lm, train) |> mutate(data = "Training (D1 2017, 70%)"),
+  eval_reg(best_lm, test)  |> mutate(data = "Test (D1 2017, 30%)"),
+  eval_reg(best_lm, d4_reg) |> mutate(data = "Validation (D4, 2018 orders)")) |>
+  relocate(data)
+tbl(reg_eval, caption = "Prediction error in days")
+rmse_change <- reg_eval$RMSE[3] - reg_eval$RMSE[2]
+```
+
+Fitted model (chosen by AIC), with coefficients rounded:
+
+$$
+\widehat{\text{DeliveryDays}} = `r fmt(coef(best_lm)[1])` + `r fmt(coef(best_lm)["log_freight"])`\,\log(1+\text{Freight}) + `r fmt(coef(best_lm)["log_weight"])`\,\log(1+\text{Weight}) + `r fmt(coef(best_lm)["same_stateDifferent state"])`\,\text{DiffState} + \sum_r \beta_r\,\text{Region}_r + \dots
+$$
+
+General form: $\hat{Y} = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \beta_3 X_3 + \dots + \varepsilon$
+
+Applying the model to D4 (2018 orders) changes RMSE by `r fmt(rmse_change)` days (test `r fmt(reg_eval$RMSE[2])` → D4 `r fmt(reg_eval$RMSE[3])`).
+
+Holding the other factors constant:
+
+- an order from a seller in a different state takes about 2.9 more days;
+- compared with the Southeast, orders to the North take about 5.4 more days, the Northeast about 5.2, the Central-West about 1.4 and the South about 1.1 more days;
+- orders placed in November or December take about 3.3 more days;
+- each extra day of promised delivery time adds about 0.21 actual days;
+- doubling the freight cost adds about 1.2 days (1.69 × log 2), and doubling the product weight adds only about 0.2 days (0.27 × log 2);
+- each extra item in the order goes with about 1 day less (−0.96).
+
+The model has an adjusted R² of 0.22, so it explains about 22% of the variation in delivery time. The test RMSE of about 8.7 means a typical prediction is off by about 9 days. On the 2018 orders (D4) the RMSE was about 8.3, which shows that the model still works a year later.
+
+# Part E. Model Diagnostics and Data Ethics
+
+```{r part-e-plots, fig.cap = "Diagnostic plots of the chosen regression model", fig.height = 7}
+par(mfrow = c(2, 2))
+plot(best_lm)
+par(mfrow = c(1, 1))
+```
+
+```{r part-e-tests}
+bp  <- bptest(best_lm)
+sw_res <- shapiro.test(sample(residuals(best_lm), min(5000, nobs(best_lm))))
+vifs <- vif(best_lm)
+vif_tbl <- if (is.matrix(vifs)) {
+  as.data.frame(vifs) |> rownames_to_column("term") |>
+    mutate(adjusted_vif = `GVIF^(1/(2*Df))`^2)
+} else tibble(term = names(vifs), vif = vifs)
+cooks <- cooks.distance(best_lm)
+n_infl <- sum(cooks > 4 / length(cooks))
+tibble(assumption = c("Normality of residuals (Shapiro, 5,000 sample)",
+                      "Equal variance (Breusch-Pagan)",
+                      "Influential points (Cook's D > 4/n)"),
+       result = c(paste("W =", fmt(sw_res$statistic, 3), ", p", fmtp(sw_res$p.value)),
+                  paste("BP =", fmt(bp$statistic), ", p", fmtp(bp$p.value)),
+                  paste(fmt(n_infl, 0), "of", fmt(length(cooks), 0), "orders"))) |>
+  tbl(caption = "Assumption checks")
+tbl(vif_tbl, caption = "Multicollinearity (VIF; for factors use adjusted_vif, rule < 5)")
+```
+
+**Refit on a log scale** (the usual fix when residuals are skewed and variance is unequal):
+
+```{r part-e-refit}
+m_log <- update(best_lm, log(delivery_days + 1) ~ .)
+bp_log <- bptest(m_log)
+pred_log <- exp(predict(m_log, newdata = test)) - 1
+tibble(model = c("Original (days)", "Log-transformed Y"),
+       BP_statistic = c(bp$statistic, bp_log$statistic),
+       test_RMSE_days = c(reg_eval$RMSE[2], sqrt(mean((test$delivery_days - pred_log)^2)))) |>
+  tbl(caption = "Original vs log-transformed model")
+# Robust (heteroskedasticity-consistent) standard errors for the original model
+robust_se <- lmtest::coeftest(best_lm, vcov = car::hccm(best_lm, type = "hc3"))
+```
+
+| Assumption | Verdict | Evidence and action |
+|---|---|---|
+| Linearity (Residuals vs Fitted) | Met | The red line stays close to zero with no clear curve. |
+| Normality of residuals (Q-Q plot, Shapiro) | Not met | Shapiro p < 0.001; the Q-Q plot bends sharply upward on the right because of very slow orders. |
+| Equal variance (Scale-Location, Breusch-Pagan) | Not met | BP p < 0.001; the red line in the Scale-Location plot rises, so the spread grows with fitted values. We compute robust (HC3) standard errors. |
+| Influential points (Residuals vs Leverage, Cook's D) | Some present | 1,267 orders have Cook's D above 4/n, but none passes the 0.5 Cook's distance line in the plot; they are real orders, so they are kept. |
+| Multicollinearity (VIF) | Met | All VIFs are below 5. |
+
+We tried refitting the model with a log-transformed outcome. It did not help: the Breusch-Pagan statistic got worse and the test RMSE rose slightly, so we kept the original model.
+
+**Ethics.** The North has few orders (925), so the estimates for that region are less certain than for the others. A model like this could also be misused to give customers in poorer or remote regions worse service, for example by deprioritising their orders because they are "expected" to be late. We recommend using the model to give these customers more accurate delivery promises and extra support, not less, and re-checking the results as more data from these regions comes in.
+
+# Part F. Logistic Regression
+
+**Outcome:** `late` = 1 if the order arrived after the date promised to the customer, 0 otherwise. A predicted late order lets the operations team act before the customer is disappointed.
+
+```{r part-f-fit}
+train_f <- train |> mutate(late = factor(late, levels = c(0, 1)))
+test_f  <- test  |> mutate(late = factor(late, levels = c(0, 1)))
+m_logit <- glm(late ~ log_freight + log_weight + same_state + customer_region +
+                 estimated_days + n_items + peak_season,
+               family = binomial, data = train_f)
+or_tbl <- exp(cbind(OR = coef(m_logit), confint.default(m_logit))) |>
+  as.data.frame() |> rownames_to_column("term") |>
+  rename(lower_95 = `2.5 %`, upper_95 = `97.5 %`) |>
+  mutate(p_value = coef(summary(m_logit))[, 4])
+tbl(or_tbl, caption = "Odds ratios with 95% confidence intervals (Wald)")
+```
+
+$$
+\log\left(\frac{p}{1-p}\right) = `r fmt(coef(m_logit)[1])` + `r fmt(coef(m_logit)["log_freight"])`\,\log(1+\text{Freight}) + `r fmt(coef(m_logit)["log_weight"])`\,\log(1+\text{Weight}) + `r fmt(coef(m_logit)["estimated_days"], 3)`\,\text{EstDays} + \dots
+$$
+
+```{r part-f-classify}
+p_test <- predict(m_logit, newdata = test_f, type = "response")
+base_rate <- mean(train$late)
+classify <- function(p, thr) factor(as.integer(p >= thr), levels = c(0, 1))
+cm_05   <- confusionMatrix(classify(p_test, 0.5), test_f$late, positive = "1")
+cm_base <- confusionMatrix(classify(p_test, base_rate), test_f$late, positive = "1")
+metrics <- function(cm, label) tibble(
+  threshold = label, accuracy = cm$overall["Accuracy"],
+  sensitivity = cm$byClass["Sensitivity"], specificity = cm$byClass["Specificity"],
+  precision = cm$byClass["Pos Pred Value"])
+logit_metrics <- bind_rows(metrics(cm_05, "0.50"),
+                           metrics(cm_base, paste0(fmt(base_rate, 3), " (late rate)")))
+tbl(logit_metrics, caption = "Classification performance on the test set")
+tbl(as.data.frame.matrix(cm_base$table),
+    caption = paste("Confusion matrix at threshold", fmt(base_rate, 3),
+                    "(rows = predicted, columns = actual; 1 = late)"))
+```
+
+Only `r fmt(100 * base_rate, 1)`% of orders are late, so a 0.5 threshold predicts almost every order as on time. The code also uses the late rate as the threshold, as the guide suggests for an imbalanced outcome.
+
+```{r part-f-roc, fig.cap = "ROC curve on the test set and on D4 (2018)"}
+roc_test <- roc(test_f$late, p_test, quiet = TRUE)
+d4_f <- d4_reg |> mutate(late = factor(late, levels = c(0, 1)))
+p_d4 <- predict(m_logit, newdata = d4_f, type = "response")
+roc_d4 <- roc(d4_f$late, p_d4, quiet = TRUE)
+ggroc(list(`Test set (2017)` = roc_test, `D4 validation (2018)` = roc_d4)) +
+  geom_abline(slope = 1, intercept = 1, linetype = "dashed", colour = "grey50") +
+  labs(title = "ROC curve of the late-delivery model",
+       subtitle = paste0("AUC test = ", fmt(auc(roc_test), 3),
+                         ", AUC D4 = ", fmt(auc(roc_d4), 3)),
+       x = "Specificity", y = "Sensitivity", colour = NULL, caption = src_olist)
+```
+
+Holding the other factors constant, an order from a seller in a different state has about 2.21 times the odds of arriving late. Orders placed in November or December have about 3.11 times the odds, and orders to the Northeast have about 2.76 times the odds compared with the Southeast.
+
+The model's AUC is 0.71 on the 2017 test set and 0.66 on the 2018 orders, which is fair but not great. At the usual 0.5 threshold the model catches none of the late orders, because only about 5.7% of the training orders are late. We therefore used that late rate (0.057) as the threshold, which catches about 64% of late orders.
+
+A false negative (a late order we did not flag) is usually more costly than a false positive (an on-time order we flagged). A missed late order can lead to a 1- or 2-star review, while a false alarm only costs an extra check, so a lower threshold that catches more late orders is the better choice.
+
+# Part G. ANCOVA
+
+Does freight cost differ by customer region once product weight is controlled for (RQ5)? Outcome: log freight cost; group: customer region; covariate: log product weight.
+
+```{r part-g}
+anc_df <- reg_df |> filter(freight_value > 0) |>
+  mutate(log_freight_cost = log(freight_value))
+m_inter <- lm(log_freight_cost ~ log_weight * customer_region, data = anc_df)
+inter_test <- Anova(m_inter, type = 2)
+m_anc <- lm(log_freight_cost ~ log_weight + customer_region, data = anc_df)
+anc_tab <- Anova(m_anc, type = 2)
+tbl(as.data.frame(inter_test) |> rownames_to_column("term"),
+    caption = "Homogeneity of regression slopes (the interaction term should not be significant)")
+tbl(as.data.frame(anc_tab) |> rownames_to_column("term"),
+    caption = "ANCOVA (Type II)")
+emm <- emmeans(m_anc, "customer_region")
+adj_means <- as.data.frame(emm) |>
+  transmute(customer_region, adjusted_mean_BRL = exp(emmean))
+raw_means <- anc_df |> group_by(customer_region) |>
+  summarise(raw_mean_BRL = exp(mean(log_freight_cost)), n = n(), .groups = "drop")
+anc_means <- left_join(raw_means, adj_means, by = "customer_region")
+tbl(anc_means, caption = "Raw vs weight-adjusted freight cost by region (geometric means, BRL)")
+```
+
+$$
+Y_{ij} = \mu + \tau_i + `r fmt(coef(m_anc)["log_weight"], 3)`\,(X_{ij} - \bar{X}) + \varepsilon_{ij}
+$$
+
+where $Y_{ij}$ is the log freight cost of order $j$ in region $i$, $\tau_i$ the region effect and $X_{ij}$ the log product weight.
+
+Interaction p `r fmtp(inter_test["log_weight:customer_region", "Pr(>F)"])`; region effect after adjusting for weight: F = `r fmt(anc_tab["customer_region", "F value"])`, p `r fmtp(anc_tab["customer_region", "Pr(>F)"])`.
+
+The interaction p-value is below 0.001, so the slopes technically differ between regions. However, the interaction explains a tiny share of the variation (sum of squares of about 3.9 compared with about 2,905 for weight), so we treat the assumption as approximately met.
+
+Adjusting for weight barely changes the regional means. The North (about 33.7 BRL) and the Northeast (about 29.1 BRL) still pay about twice as much freight as the Southeast (about 16.6 BRL). The conclusion does not change: these regions pay more because of where they are, not because they buy heavier products.
+
+# Part H. Time-Series Forecasting
+
+D3 is the monthly retail price of well-milled rice (per kilogram) in the National Capital Region, from the PSA's 2018-based *Retail Prices of Agricultural Commodities* table. D5, the older PSA table (2012-2021), is used to check that the two PSA series agree where they overlap.
+
+```{r part-h-ts}
+rice_ncr <- rice_ncr |> filter(!is.na(value)) |> arrange(date)
+start_ym <- c(year(min(rice_ncr$date)), month(min(rice_ncr$date)))
+y <- ts(rice_ncr$value, start = start_ym, frequency = 12)
+n_obs <- length(y)
+```
+
+The series has `r n_obs` monthly observations, from `r format(min(rice_ncr$date), "%B %Y")` to `r format(max(rice_ncr$date), "%B %Y")`.
+
+```{r part-h-overlap}
+overlap <- inner_join(rice_ncr |> select(date, d3 = value),
+                      rice_old |> select(date, d5 = value), by = "date")
+overlap_tbl <- tibble(
+  months_overlapping = nrow(overlap),
+  from = if (nrow(overlap)) format(min(overlap$date), "%b %Y") else NA,
+  to = if (nrow(overlap)) format(max(overlap$date), "%b %Y") else NA,
+  correlation = if (nrow(overlap) > 2) cor(overlap$d3, overlap$d5) else NA,
+  mean_difference_PHP = if (nrow(overlap)) mean(overlap$d3 - overlap$d5) else NA)
+tbl(overlap_tbl, caption = "D3 (2018-based) vs D5 (older table) in the months both cover")
+```
+
+```{r part-h-decomp, fig.cap = "STL decomposition of the rice price series", fig.height = 6}
+dec <- stl(y, s.window = "periodic")
+autoplot(dec) + labs(title = "Trend, seasonal and remainder parts of the rice price",
+                     x = "Year", caption = src_psa)
+```
+
+```{r part-h-models}
+h <- 12
+train_ts <- window(y, end = time(y)[n_obs - h])
+test_ts  <- window(y, start = time(y)[n_obs - h + 1])
+f_snaive <- snaive(train_ts, h = h)
+f_ets    <- forecast(ets(train_ts), h = h)
+f_arima  <- forecast(auto.arima(train_ts), h = h)
+acc <- bind_rows(
+  as_tibble(accuracy(f_snaive, test_ts)["Test set", c("RMSE", "MAE", "MAPE"), drop = FALSE]) |> mutate(model = "Seasonal naive"),
+  as_tibble(accuracy(f_ets, test_ts)["Test set", c("RMSE", "MAE", "MAPE"), drop = FALSE]) |> mutate(model = paste("ETS", f_ets$method)),
+  as_tibble(accuracy(f_arima, test_ts)["Test set", c("RMSE", "MAE", "MAPE"), drop = FALSE]) |> mutate(model = f_arima$method)) |>
+  relocate(model)
+tbl(acc, caption = "Accuracy on the last 12 months (held out)")
+best_i <- which.min(acc$RMSE)
+best_name <- acc$model[best_i]
+```
+
+```{r part-h-holdout-plot, fig.cap = "Forecasts vs actual values on the held-out year"}
+autoplot(window(y, start = time(y)[max(1, n_obs - 48)])) +
+  autolayer(f_snaive, series = "Seasonal naive", PI = FALSE) +
+  autolayer(f_ets, series = "ETS", PI = FALSE) +
+  autolayer(f_arima, series = "ARIMA", PI = FALSE) +
+  labs(title = "Model forecasts vs the actual last 12 months",
+       x = "Year", y = "Price (PHP per kg)", colour = "Model", caption = src_psa)
+```
+
+Best model on the test set: **`r best_name`** (lowest RMSE).
+
+```{r part-h-resid, fig.cap = "Residual check of the best model (Ljung-Box test)"}
+best_fit <- switch(best_i, f_snaive, f_ets, f_arima)
+lb <- checkresiduals(best_fit, plot = TRUE)
+```
+
+```{r part-h-forecast, fig.cap = "12-month forecast with 80% and 95% intervals"}
+# Refit the chosen model specification on the full series (parameters re-estimated)
+refit_best <- function(i) {
+  if (i == 2) {
+    comp <- f_ets$model$components
+    return(ets(y, model = paste0(comp[1], comp[2], comp[3]),
+               damped = as.logical(comp[4])))
+  }
+  if (i == 3) {
+    ord <- arimaorder(f_arima$model)
+    cf <- names(coef(f_arima$model))
+    return(Arima(y, order = ord[1:3],
+                 seasonal = if (length(ord) > 3) ord[4:6] else c(0, 0, 0),
+                 include.drift = "drift" %in% cf,
+                 include.mean = "intercept" %in% cf))
+  }
+  NULL
+}
+final_model <- refit_best(best_i)
+fc <- if (best_i == 1) snaive(y, h = 12, level = c(80, 95)) else
+  forecast(final_model, h = 12, level = c(80, 95))
+print(autoplot(fc) +
+  labs(title = "Forecast of the NCR retail price of well-milled rice, next 12 months",
+       x = "Year", y = "Price (PHP per kg)", caption = src_psa))
+fc_tbl <- tibble(month = format(seq(max(rice_ncr$date) %m+% months(1),
+                                    by = "month", length.out = 12), "%b %Y"),
+                 forecast = as.numeric(fc$mean),
+                 lo_80 = fc$lower[, 1], hi_80 = fc$upper[, 1],
+                 lo_95 = fc$lower[, 2], hi_95 = fc$upper[, 2])
+tbl(fc_tbl, caption = "12-month forecast table")
+```
+
+The 95% band is PHP `r fmt(fc_tbl$hi_95[1] - fc_tbl$lo_95[1])` wide in the first month and PHP `r fmt(fc_tbl$hi_95[12] - fc_tbl$lo_95[12])` wide in month 12. Forecast change over 12 months: `r fmt(100 * (fc_tbl$forecast[12] / tail(as.numeric(y), 1) - 1))`%.
+
+**Decomposition.** The price stayed almost flat at about ₱41 to ₱44 per kg from 2019 to mid-2023. It then jumped to about ₱53 in 2024, fell to about ₱46 in late 2025, and rose back to about ₱53 to ₱55 in 2026. The seasonal part is very small, only about ±₱0.30 per kg, so month of the year hardly matters. The remainder shows sudden shocks in late 2018, 2023 and 2025 to 2026 that the trend and season do not explain. D3 and D5 agree closely where they overlap (r = 0.99 over 48 months, January 2018 to December 2021).
+
+**Model choice.** The seasonal naive model had the lowest RMSE on the held-out year (4.66, compared with 5.40 for ARIMA(1,1,1) and 5.87 for ETS), so we picked it. The sudden swings of 2023 to 2025 made the series hard for the other models to follow. `r if (is.list(lb) && !is.null(lb$p.value)) paste0("The Ljung-Box p-value is ", fmtp(lb$p.value), ", so the residuals ", ifelse(lb$p.value > 0.05, "look like white noise.", "still show a pattern that the model does not capture, so the forecast should be used with caution."), " ") else "See the Ljung-Box p-value printed under the residual chart: above 0.05 means the residuals look like white noise. "`
+
+**What it means for pricing.** The forecast puts the price at about ₱48 to ₱55 per kg through November 2027. The 95% band is about ₱16 wide, so there is a lot of uncertainty. The decision-maker should review prices every month rather than setting them once a year.
+
+# Part I. Integration, Recommendations and Limitations
+
+```{r part-i-summary}
+summary_tbl <- tibble(
+  `Research question` = c("RQ1 Late orders and reviews", "RQ2 Delivery time by region",
+                          "RQ3 Drivers of delivery days", "RQ4 Predicting late orders",
+                          "RQ5 Freight by region, weight held constant",
+                          "RQ6 Retail price outlook"),
+  Method = c("Welch t-test, chi-square", "ANOVA + Tukey", "Multiple regression",
+             "Logistic regression", "ANCOVA", paste("Time series:", best_name)),
+  `Key result` = c(
+    paste0("Mean review ", fmt(t1$estimate[1]), " vs ", fmt(t1$estimate[2]),
+           "; d = ", fmt(d1_eff$Cohens_d)),
+    paste0("F = ", fmt(s2$`F value`[1]), ", eta2 = ", fmt(eta2$Eta2[1], 3)),
+    paste0("Adj. R2 = ", fmt(summary(best_lm)$adj.r.squared, 3),
+           "; test RMSE = ", fmt(reg_eval$RMSE[2]), " days"),
+    paste0("AUC = ", fmt(auc(roc_test), 3), " (test), ", fmt(auc(roc_d4), 3), " (2018)"),
+    paste0("Region F = ", fmt(anc_tab["customer_region", "F value"])),
+    paste0("12-month change ", fmt(100 * (fc_tbl$forecast[12] / tail(as.numeric(y), 1) - 1)), "%")),
+  `What it means` = c(
+    "Late orders get about 2 fewer stars, a very large effect",
+    "North and Northeast are the slowest regions; region explains about 11% of delivery time",
+    "Different-state sellers, the North and Northeast, and Nov-Dec all add days",
+    "Fair early warning; catches about 64% of late orders at the 0.057 threshold",
+    "North and Northeast pay about twice the Southeast's freight, even at the same weight",
+    "Prices likely stay around PHP 48-55 per kg, with high uncertainty"))
+tbl(summary_tbl, caption = "Summary of findings")
+```
+
+## Recommendations
+
+1. **Make on-time delivery the priority.** Lateness costs about 2 stars per order (Part C), so meeting the promised date matters more than almost anything else for ratings.
+2. **Plan for the slow regions.** Orders to the North and Northeast take more than 5 extra days (Part D) and pay about twice the freight (Part G). Give longer, realistic delivery promises there, or consider a warehouse closer to these regions.
+3. **Prefer sellers in the customer's own state.** A seller in another state adds about 3 days and doubles the odds of lateness (Parts D and F).
+4. **Prepare for the peak season.** November and December add about 3 days and triple the odds of lateness (Parts D and F), so plan extra shipping capacity for those months.
+5. **Use the model as an early warning.** The logistic model catches about 64% of late orders (Part F), so use it to flag risky orders and act before the customer complains.
+6. **Review rice prices monthly.** The forecast band is about ₱16 wide (Part H), so prices should be checked every month rather than fixed for the year.
+
+## Limitations
+
+- **Data quality and age.** The order data comes from Brazil in 2017 and 2018, so it may not match the Philippines today. Weights were imputed for 2 products and photo counts for 610, and 328 of the 2017 orders have no review score.
+- **Sample.** All orders come from a single platform (Olist).
+- **Correlation, not causation.** The results show relationships, not proof that one factor causes another.
+- **Model and forecast uncertainty.** The regression explains only about 22% of delivery time, and the rice forecast has a 95% band about ₱16 wide.
+- **Different countries.** D3 is a Philippine price series, while D1 is Brazilian order data, so the two parts of the analysis cannot be linked directly.
+
+## Future work
+
+- Repeat the analysis with Philippine e-commerce data (for example from Shopee or Lazada, if it becomes available).
+- Add weather and holiday data, and try other models such as random forests, to explain more of the variation in delivery time.
+
+```{r save-results, include = FALSE}
+# Saved for the dashboard (dashboard.Rmd reads this instead of refitting)
+dashboard_results <- list(
+  kpi = list(orders = nrow(d1), orders_d4 = nrow(d4), late_rate = mean(d1$late),
+             mean_review = mean(d1$review_score, na.rm = TRUE),
+             median_days = median(d1$delivery_days),
+             auc = as.numeric(auc(roc_test)), auc_d4 = as.numeric(auc(roc_d4)),
+             reg_rmse = reg_eval$RMSE[2]),
+  explore = d1 |> select(order_id, purchase_date, customer_region, customer_state,
+                         seller_state, same_state, category, payment_type,
+                         items_value, freight_value, product_weight_g,
+                         estimated_days, delivery_days, late_f, review_score),
+  monthly_olist = monthly_olist,
+  reg_coefs = broom_lm, reg_eval = reg_eval, model_comp = model_comp,
+  odds_ratios = or_tbl, logit_metrics = logit_metrics,
+  confusion = as.data.frame.matrix(cm_base$table), threshold = base_rate,
+  anc_means = anc_means,
+  psa_prices = rice_ncr, forecast = fc_tbl, forecast_obj = fc, ts_accuracy = acc,
+  best_ts = best_name, summary = summary_tbl,
+  logit_model = m_logit)
+saveRDS(dashboard_results, here("data", "processed", "dashboard_results.rds"))
+```
+
+# References
+
+**Datasets**
+
+Olist. (2018). *Brazilian e-commerce public dataset by Olist* [Data set]. Kaggle. https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce
+
+Philippine Statistics Authority. (2026). *Cereals: Retail prices of agricultural commodities by geolocation, commodity, year and period* (2018-based) [Data set]. OpenSTAT. https://openstat.psa.gov.ph/
+
+Philippine Statistics Authority. (2022). *Cereals: Retail prices of agricultural commodities by region/province, commodity, year and period* [Data set]. OpenSTAT. https://openstat.psa.gov.ph/
+
+**R packages**
+
+```{r references, results = "asis"}
+pkgs <- c("base", "tidyverse", "janitor", "knitr", "rmarkdown", "car", "lmtest",
+          "effectsize", "emmeans", "caret", "pROC", "forecast", "here",
+          "flexdashboard", "plotly", "DT")
+for (p in pkgs) {
+  ct <- tryCatch(format(citation(p)[1], style = "text"), error = function(e) NULL)
+  if (!is.null(ct)) cat("- ", ct, "\n", sep = "")
+}
+```
+
+# Appendix
+
+## AI use statement
+
+Claude (Anthropic), an AI assistant, was used in this project to:
+
+- suggest candidate datasets for the retail and e-commerce sector;
+- write the R code in `scripts/01_cleaning.R`, `scripts/02_read_psa.R`, `report.Rmd` and `dashboard.Rmd`;
+- set up the project folder structure, README, data inventory and data dictionary;
+- draft the interpretation text, recommendations and limitations from the group's notes on the results.
+
+All data were downloaded by the group from the original sources (Kaggle and PSA OpenSTAT). Every member reviewed the code and the written interpretations, and can explain them.
+
+## How to knit this report
+
+1. Install R (cran.r-project.org) and RStudio Desktop (posit.co/download/rstudio-desktop).
+2. Put the raw data in `data/raw/`: the Olist zip from Kaggle (`archive.zip`, it can stay zipped) and the two PSA OpenSTAT CSV files (names starting with `psa_`).
+3. Open `pc25-m3-retail.Rproj` in RStudio. This sets the working directory to the project folder, so all paths work.
+4. Install the packages once by running this in the Console:
+   `install.packages(c("tidyverse", "janitor", "knitr", "rmarkdown", "car", "lmtest", "effectsize", "emmeans", "caret", "pROC", "forecast", "flexdashboard", "plotly", "DT", "here"))`
+5. Open `report.Rmd` and click **Knit** (or press Ctrl+Shift+K). This runs the cleaning script and Parts A to I, and creates `report.html` and `data/processed/dashboard_results.rds`. It takes about one minute.
+6. Open `dashboard.Rmd` and click **Knit** to create `dashboard.html`. Always knit the report first, because the dashboard reads the results the report saves.
+
+## Session information
+
+```{r session-info}
+sessionInfo()
+```

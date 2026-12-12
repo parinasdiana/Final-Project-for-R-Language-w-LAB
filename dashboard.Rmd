@@ -1,1 +1,248 @@
+---
+title: "E-commerce Delivery & Retail Price Dashboard"
+output:
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: fill
+    theme: flatly
+---
 
+```{r setup, include=FALSE}
+library(flexdashboard)
+library(tidyverse)
+library(plotly)
+library(DT)
+library(forecast)
+library(here)
+# Results saved by report.Rmd - knit report.Rmd first
+res <- readRDS(here("data", "processed", "dashboard_results.rds"))
+k <- res$kpi
+pct <- function(x) paste0(round(100 * x, 1), "%")
+```
+
+Overview
+=====================================
+
+Row
+-------------------------------------
+
+### Orders analysed (2017)
+
+```{r}
+valueBox(format(k$orders, big.mark = ","), icon = "fa-shopping-cart", color = "primary")
+```
+
+### Orders delivered late
+
+```{r}
+valueBox(pct(k$late_rate), icon = "fa-truck", color = "warning")
+```
+
+### Average review score
+
+```{r}
+valueBox(paste(round(k$mean_review, 2), "/ 5"), icon = "fa-star", color = "success")
+```
+
+### Median delivery time
+
+```{r}
+valueBox(paste(round(k$median_days, 1), "days"), icon = "fa-clock", color = "info")
+```
+
+Row
+-------------------------------------
+
+### The problem
+
+**Problem:** Late deliveries and high freight costs hurt online sellers' ratings, and changing rice prices make pricing hard; this dashboard helps the operations and pricing manager of an online marketplace seller decide on delivery promises, sellers and prices.
+
+**Data sources**
+
+- D1 / D4: Olist Brazilian E-Commerce Public Dataset (Kaggle), delivered orders 2017 (D1) and 2018 (D4)
+- D2: Olist products and sellers tables (joined by product and seller ID)
+- D3: Philippine Statistics Authority, retail price of well-milled rice in NCR, monthly 2018-2026 (2018-based table, OpenSTAT)
+- D5: PSA older retail price table, 2012-2021 (comparison for D3)
+
+### Summary of findings
+
+```{r}
+datatable(res$summary, rownames = FALSE,
+          options = list(dom = "t", pageLength = 10, scrollX = TRUE))
+```
+
+Explore
+=====================================
+
+Row
+-------------------------------------
+
+### Late-delivery rate by customer region
+
+```{r}
+p1 <- res$explore |>
+  group_by(customer_region) |>
+  summarise(late_rate = mean(late_f == "Late"), orders = n(), .groups = "drop") |>
+  ggplot(aes(reorder(customer_region, late_rate), late_rate,
+             text = paste0(customer_region, "<br>Late: ", pct(late_rate),
+                           "<br>Orders: ", format(orders, big.mark = ",")))) +
+  geom_col(fill = "#d95f02") + coord_flip() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = NULL, y = "Late orders (%)") + theme_minimal()
+ggplotly(p1, tooltip = "text")
+```
+
+### Orders per month and late rate
+
+```{r}
+p2 <- res$monthly_olist |>
+  ggplot(aes(month, orders, text = paste0(format(month, "%b %Y"),
+                                          "<br>Orders: ", orders,
+                                          "<br>Late: ", pct(late_rate)))) +
+  geom_line(aes(group = 1), colour = "#2c7fb8") + geom_point(colour = "#2c7fb8") +
+  labs(x = NULL, y = "Delivered orders") + theme_minimal()
+ggplotly(p2, tooltip = "text")
+```
+
+Row
+-------------------------------------
+
+### Order data (random sample of 2,000 orders; search and sort)
+
+```{r}
+set.seed(2027)
+res$explore |>
+  slice_sample(n = min(2000, nrow(res$explore))) |>
+  mutate(across(where(is.numeric), ~ round(.x, 2))) |>
+  datatable(rownames = FALSE, filter = "top",
+            options = list(pageLength = 10, scrollX = TRUE))
+```
+
+Models
+=====================================
+
+Row
+-------------------------------------
+
+### Test-set error of the delivery-time model
+
+```{r}
+valueBox(paste(round(k$reg_rmse, 2), "days"), caption = "RMSE of predicted delivery days (test set)",
+         icon = "fa-ruler", color = "info")
+```
+
+### Late-order model AUC (2017 test set)
+
+```{r}
+valueBox(round(k$auc, 3), icon = "fa-bullseye", color = "primary")
+```
+
+### Late-order model AUC on 2018 orders (D4)
+
+```{r}
+valueBox(round(k$auc_d4, 3), icon = "fa-check", color = "success")
+```
+
+Row
+-------------------------------------
+
+### What drives late deliveries (odds ratios)
+
+The strongest predictors of a late order are a November-December purchase (about 3.1 times the odds), a customer in the Northeast (about 2.8 times the odds compared with the Southeast) and a seller in a different state (about 2.2 times the odds). These are the orders to watch most closely.
+
+```{r}
+res$odds_ratios |>
+  filter(term != "(Intercept)") |>
+  mutate(across(where(is.numeric), ~ round(.x, 3))) |>
+  datatable(rownames = FALSE, options = list(dom = "t", pageLength = 20))
+```
+
+### Confusion matrix (threshold = late rate, `r round(res$threshold, 3)`)
+
+```{r}
+cm <- res$confusion
+cm_show <- tibble(` ` = c("Predicted on time", "Predicted late"),
+                  `Actually on time` = cm[, "0"], `Actually late` = cm[, "1"])
+knitr::kable(cm_show)
+knitr::kable(res$logit_metrics |> mutate(across(where(is.numeric), ~ round(.x, 3))))
+```
+
+### Delivery-time regression (coefficients)
+
+```{r}
+res$reg_coefs |>
+  mutate(across(where(is.numeric), ~ round(.x, 3))) |>
+  datatable(rownames = FALSE, options = list(dom = "t", pageLength = 20))
+```
+
+Forecast
+=====================================
+
+Row
+-------------------------------------
+
+### NCR retail price of well-milled rice: 12-month forecast (`r res$best_ts`)
+
+```{r}
+fc <- res$forecast_obj
+hist_df <- res$psa_prices |> select(date, value)
+fc_df <- res$forecast |>
+  mutate(date = seq(max(hist_df$date) %m+% months(1), by = "month", length.out = 12))
+plot_ly() |>
+  add_ribbons(data = fc_df, x = ~date, ymin = ~lo_95, ymax = ~hi_95,
+              name = "95% interval", fillcolor = "rgba(44,127,184,0.15)",
+              line = list(color = "transparent")) |>
+  add_ribbons(data = fc_df, x = ~date, ymin = ~lo_80, ymax = ~hi_80,
+              name = "80% interval", fillcolor = "rgba(44,127,184,0.3)",
+              line = list(color = "transparent")) |>
+  add_lines(data = hist_df, x = ~date, y = ~value, name = "Actual",
+            line = list(color = "#333333")) |>
+  add_lines(data = fc_df, x = ~date, y = ~forecast, name = "Forecast",
+            line = list(color = "#2c7fb8", width = 3)) |>
+  layout(yaxis = list(title = "Price (PHP per kg)"), xaxis = list(title = ""))
+```
+
+Row {data-height=350}
+-------------------------------------
+
+### Forecast table
+
+```{r}
+res$forecast |>
+  mutate(across(where(is.numeric), ~ round(.x, 2))) |>
+  datatable(rownames = FALSE, options = list(dom = "t", pageLength = 12))
+```
+
+### Model comparison on the held-out year
+
+```{r}
+knitr::kable(res$ts_accuracy, digits = 3)
+```
+
+What if
+=====================================
+
+Row
+-------------------------------------
+
+### Predicted chance that an order arrives late, for typical scenarios
+
+```{r}
+m <- res$logit_model
+scen <- expand_grid(
+  same_state = factor(c("Same state", "Different state"),
+                      levels = c("Same state", "Different state")),
+  customer_region = factor(c("Southeast", "South", "Central-West", "Northeast", "North"),
+                           levels = levels(m$model$customer_region)),
+  peak_season = factor(c("Other months", "Nov-Dec"),
+                       levels = c("Other months", "Nov-Dec"))) |>
+  mutate(log_freight = log1p(20), log_weight = log1p(1000),
+         estimated_days = 24, n_items = 1)
+scen$p_late <- predict(m, newdata = scen, type = "response")
+scen |>
+  transmute(`Seller location` = same_state, `Customer region` = customer_region,
+            Season = peak_season, `Chance of late delivery` = pct(p_late)) |>
+  datatable(rownames = FALSE, filter = "top", options = list(pageLength = 20))
+```
+
+> Scenarios assume a 1 kg product, BRL 20 freight, one item and a 24-day promised delivery time. Predictions come from the logistic model in Part F of the report.

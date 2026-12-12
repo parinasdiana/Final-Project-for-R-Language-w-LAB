@@ -1,0 +1,37 @@
+dataset,variable,type,unit,description,source
+D1/D4,order_id,character,id,Unique order identifier (anonymised hash),Olist orders
+D1/D4,customer_unique_id,character,id,Anonymised customer identifier (no names or addresses),Olist customers
+D1/D4,purchase_date,date,date,Date the order was placed,Olist orders
+D1/D4,purchase_year,integer,year,Year of purchase (2017 = D1; 2018 = D4),Derived
+D1/D4,purchase_month,integer,month (1-12),Month of purchase,Derived
+D1/D4,peak_season,factor,Nov-Dec / Other months,Whether the order was placed in the November-December peak,Derived
+D1/D4,customer_state,character,state code,Brazilian state of the customer (e.g. SP),Olist customers
+D1/D4,customer_region,factor,region,Brazilian macro-region of the customer (IBGE grouping of states),Derived from customer_state
+D1/D4,seller_state,character,state code,Brazilian state of the seller of the main item,D2 Olist sellers
+D1/D4,seller_region,factor,region,Brazilian macro-region of the seller,Derived from seller_state
+D1/D4,same_state,factor,Same state / Different state,Whether seller and customer are in the same state,Derived
+D1/D4,payment_type,factor,category,Payment method with the largest amount (credit_card / boleto / voucher / debit_card),Olist payments
+D1/D4,installments,integer,count,Maximum number of payment installments,Olist payments
+D1/D4,payment_value,numeric,BRL,Total amount paid,Olist payments
+D1/D4,n_items,integer,count,Number of items in the order,Olist order items
+D1/D4,n_sellers,integer,count,Number of different sellers in the order,Olist order items
+D1/D4,items_value,numeric,BRL,Total price of items (excluding freight),Olist order items
+D1/D4,freight_value,numeric,BRL,Total freight (shipping) cost charged,Olist order items
+D1/D4,category,character,category,Product category (English) of the most expensive item,D2 Olist products + translation
+D1/D4,product_weight_g,numeric,grams,Weight of the most expensive item (median-imputed if missing),D2 Olist products
+D1/D4,volume_cm3,numeric,cubic cm,Package volume (length x height x width),D2 Olist products
+D1/D4,product_photos_qty,integer,count,Number of product photos in the listing,D2 Olist products
+D1/D4,weight_imputed,logical,TRUE/FALSE,Whether product weight was imputed,Derived
+D1/D4,estimated_days,numeric,days,Days from purchase to the delivery date promised to the customer,Derived from Olist orders
+D1/D4,delivery_days,numeric,days,Days from purchase to actual delivery,Derived from Olist orders
+D1/D4,delivery_outlier,logical,TRUE/FALSE,Delivery days outside the IQR fences,Derived
+D1/D4,late,integer,0/1,1 if delivered after the promised date,Derived (binary outcome for Part F)
+D1/D4,late_f,factor,On time / Late,Factor version of late,Derived
+D1/D4,review_score,integer,1-5,Customer review score (latest review of the order),Olist reviews
+D1/D4,low_review,integer,0/1,1 if review score is 1 or 2,Derived
+D3/D5,file,character,file name,PSA file the value came from (2018-based table = D3; older table = D5),Derived
+D3/D5,date,date,month,First day of the month,PSA OpenSTAT
+D3/D5,year,integer,year,Year,PSA OpenSTAT
+D3/D5,month,integer,month (1-12),Month,PSA OpenSTAT
+D3/D5,series,character,category,Region and commodity (e.g. NATIONAL CAPITAL REGION (NCR) | RICE; WELL MILLED; LOOSE; 1 KG),PSA OpenSTAT
+D3/D5,value,numeric,PHP per kg,Average retail price,PSA OpenSTAT
